@@ -66,11 +66,12 @@ async def _notify_owner(me, assistant_username: str) -> None:
         LOGGER.warning(f"Logger Notification Error : {e}")
 
 
-# ── Main ──────────────────────────────────────────────────────────────────────
+# ── Async Main Runner (Single Event Loop) ──────────────────────────────────────
 
-if __name__ == "__main__":
+async def main() -> None:
+    global ASSISTANT_USERNAME
 
-    # 0. Startup Downloads Folder Cleanup (Clears cache/storage on every restart)
+    # 0. Startup Downloads Folder Cleanup
     try:
         download_dir = "downloads"
         if os.path.exists(download_dir):
@@ -99,22 +100,18 @@ if __name__ == "__main__":
     threading.Thread(target=_keep_alive, daemon=True).start()
     LOGGER.info("Keep-alive thread started")
 
-    # 4. PyTgCalls
-    call_py.start()
-    LOGGER.info("PyTgCalls started")
-
-    # 5. Bot start (with FLOOD_WAIT retry)
+    # 4. Bot start (with FLOOD_WAIT retry) on current running loop
     for attempt in range(10):
         try:
-            bot.start()
+            await bot.start()
             LOGGER.info("Bot client started")
             break
         except Exception as e:
             if "FLOOD_WAIT" in str(e):
-                m    = re.search(r"(\d+)", str(e))
+                m = re.search(r"(\d+)", str(e))
                 wait = min(int(m.group(1)) + 5 if m else 300, 1800)
                 LOGGER.warning(f"FLOOD_WAIT — sleeping {wait}s (attempt {attempt + 1}/10)")
-                time.sleep(wait)
+                await asyncio.sleep(wait)
             else:
                 LOGGER.error(f"Bot start failed: {e}")
                 sys.exit(1)
@@ -122,12 +119,12 @@ if __name__ == "__main__":
         LOGGER.error("Bot failed to start after 10 attempts")
         sys.exit(1)
 
-    me = bot.get_me()
+    me = await bot.get_me()
     LOGGER.info(f"Bot: @{me.username}")
 
-    # 6. Set bot commands
+    # 5. Set bot commands
     try:
-        bot.set_bot_commands([
+        await bot.set_bot_commands([
             BotCommand("start", "sᴛᴀʀᴛ ᴛʜᴇ ᴍᴜsɪᴄ ʙᴏᴛ"),
             BotCommand("play", "ᴘʟᴀʏ ʏᴏᴜʀ ғᴀᴠᴏᴜʀɪᴛᴇ sᴏɴɢ"),
             BotCommand("pause", "ᴘᴀᴜsᴇ ᴛʜᴇ ᴄᴜʀʀᴇɴᴛ sᴏɴɢ"),
@@ -141,15 +138,23 @@ if __name__ == "__main__":
     except Exception as e:
         LOGGER.warning(f"Could not set bot commands: {e}")
 
-    # 7. Assistant
+    # 6. Assistant start on SAME running loop
     try:
         if not assistant.is_connected:
-            assistant.start()
-        am = assistant.get_me()
+            await assistant.start()
+        am = await assistant.get_me()
         ASSISTANT_USERNAME = am.username or ""
         LOGGER.info(f"Assistant: @{ASSISTANT_USERNAME}")
     except Exception as e:
         LOGGER.error(f"Assistant start failed: {e}")
+        sys.exit(1)
+
+    # 7. PyTgCalls start on SAME running loop
+    try:
+        await call_py.start()
+        LOGGER.info("PyTgCalls started")
+    except Exception as e:
+        LOGGER.error(f"PyTgCalls start failed: {e}")
         sys.exit(1)
 
     # 8. Block middleware — MUST run before plugins load
@@ -175,27 +180,28 @@ if __name__ == "__main__":
         LOGGER.error(f"Failed to load call handler: {e}")
 
     # 11. Notify owner
-    loop = asyncio.get_event_loop()
-    loop.run_until_complete(_notify_owner(me, ASSISTANT_USERNAME))
+    await _notify_owner(me, ASSISTANT_USERNAME)
 
-    # 12. Watchdog
+    # 12. Watchdog on SAME running loop
     from ShizuMusic.core.watcher import watchdog
-    loop.create_task(watchdog())
+    asyncio.create_task(watchdog())
     LOGGER.info("Watchdog started")
 
     LOGGER.info("ᴇʟʏx ᴍᴜsɪᴄ ɪs ʟɪᴠᴇ")
 
-    idle()
+    # Keep running on the single event loop
+    await idle()
 
     # ── Graceful shutdown ─────────────────────────────────────────────────────
-    try:
-        bot.stop()
-    except Exception:
-        pass
-
-    try:
-        assistant.stop()
-    except Exception:
-        pass
+    for client_obj in (bot, assistant):
+        try:
+            if client_obj.is_connected:
+                await client_obj.stop()
+        except Exception:
+            pass
 
     LOGGER.info("ᴇʟʏx ᴍᴜsɪᴄ sᴛᴏᴘ")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
