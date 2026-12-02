@@ -1,5 +1,6 @@
 import asyncio
 import importlib
+import inspect
 import os
 import re
 import shutil
@@ -71,7 +72,23 @@ async def _notify_owner(me, assistant_username: str) -> None:
 async def main() -> None:
     global ASSISTANT_USERNAME
 
-    # 0. Startup Downloads Folder Cleanup
+    loop = asyncio.get_running_loop()
+
+    # Align client loops with the active asyncio.run() loop before starting
+    for client_obj in (bot, assistant):
+        try:
+            client_obj.loop = loop
+        except Exception:
+            pass
+
+    for attr in ("loop", "_loop"):
+        if hasattr(call_py, attr):
+            try:
+                setattr(call_py, attr, loop)
+            except Exception:
+                pass
+
+    # 0. Startup Downloads Folder Cleanup (Clears cache/storage on every restart)
     try:
         download_dir = "downloads"
         if os.path.exists(download_dir):
@@ -100,7 +117,7 @@ async def main() -> None:
     threading.Thread(target=_keep_alive, daemon=True).start()
     LOGGER.info("Keep-alive thread started")
 
-    # 4. Bot start (with FLOOD_WAIT retry) on current running loop
+    # 4. Bot start (with FLOOD_WAIT retry)
     for attempt in range(10):
         try:
             await bot.start()
@@ -138,7 +155,7 @@ async def main() -> None:
     except Exception as e:
         LOGGER.warning(f"Could not set bot commands: {e}")
 
-    # 6. Assistant start on SAME running loop
+    # 6. Assistant
     try:
         if not assistant.is_connected:
             await assistant.start()
@@ -149,9 +166,11 @@ async def main() -> None:
         LOGGER.error(f"Assistant start failed: {e}")
         sys.exit(1)
 
-    # 7. PyTgCalls start on SAME running loop
+    # 7. PyTgCalls
     try:
-        await call_py.start()
+        started = call_py.start()
+        if inspect.isawaitable(started):
+            await started
         LOGGER.info("PyTgCalls started")
     except Exception as e:
         LOGGER.error(f"PyTgCalls start failed: {e}")
@@ -182,14 +201,13 @@ async def main() -> None:
     # 11. Notify owner
     await _notify_owner(me, ASSISTANT_USERNAME)
 
-    # 12. Watchdog on SAME running loop
+    # 12. Watchdog
     from ShizuMusic.core.watcher import watchdog
     asyncio.create_task(watchdog())
     LOGGER.info("Watchdog started")
 
     LOGGER.info("ᴇʟʏx ᴍᴜsɪᴄ ɪs ʟɪᴠᴇ")
 
-    # Keep running on the single event loop
     await idle()
 
     # ── Graceful shutdown ─────────────────────────────────────────────────────
