@@ -2,7 +2,7 @@
 yt-dlp
 
 # ── Voice Chat Streaming ─────────────────
-py-tgcalls==2.3.3
+py-tgcalls
 ntgcalls
 
 # ── Telegram Client ──────────────────────
